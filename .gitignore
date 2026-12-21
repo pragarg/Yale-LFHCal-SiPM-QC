@@ -77,3 +77,6 @@ old/*
 rootlogon.C
 *.consign
 *vscode*
+*.bin
+*.nb
+*.txt

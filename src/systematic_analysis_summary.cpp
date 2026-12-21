@@ -20,11 +20,18 @@ bool global_flag_run_at_25_celcius = false;
 bool global_flag_adjust_IV_tempcorr = false;
 bool global_flag_find_cycle_temp_gradient = true;
 bool reproducibility_skip_SPS = false;
+bool reproducibility_skip_3der = false;
+
+
+#define repsyst_robot
 
 
 // Some helpful label strings
 const char string_tempcorr[2][50] = {"#color[2]{#bf{NOT}} Temperature corrected to 25C","Temperature corrected to 25C"};
 const char string_tempcorr_short[2][10] = {"","_25C"};
+
+double voltplot_limits_static[2] = {36.95, 39.3};
+const char string_testmode[2][10] = {"cass","robot"};
 
 
 // Global plot objects
@@ -41,10 +48,10 @@ std::vector<std::vector<TPad*> > surfacecorr_pads;
 
 
 // Global data collectors
-const int nbins_residualhist = 21;
+const int nbins_residualhist = 40;
 const int nbins_stdevhist = 10;
-TH1D* gHist_rep_residual[2];        // Residuals for reproducibility comparisons among SiPMs
-TH1D* gHist_rep_stdev[2];           // Stdev of SiPM repeated test distributions in a histogram
+TH1D* gHist_rep_residual[3];        // Residuals for reproducibility comparisons among SiPMs
+TH1D* gHist_rep_stdev[3];           // Stdev of SiPM repeated test distributions in a histogram
 TH1D* gData_cycletest_sipm_pair_difference_IV;    // Differences between IV test of same SiPM from adjacent cassette locations after temperature correction to 25C
 TH1D* gData_cycletest_sipm_pair_difference_SPS;   // Differences bewteen SPS test of same SiPM from adjacent cassette locations after temperature correction to 25C
 double avg_sipm_pair_difference[2] = {0,0};
@@ -52,8 +59,9 @@ int count_sipm_pair_differences = 0;
 
 // Error estimators
 const double error_confidence = 0.9; // TODO frequentist confidence interval
-double gRepError_IV[2] = {0,0};     // Mean error from IV reproducibility, useful for other systematics/plots
-double gRepError_SPS[2] = {0,0};    // Mean error from SPS reproducibility, useful for other measurements
+double gRepError_IV[2] = {0,0};      // Mean error from IV reproducibility, useful for other systematics/plots
+double gRepError_SPS[2] = {0,0};     // Mean error from SPS reproducibility, useful for other measurements
+double gRepError_3der[2] = {0,0};    // Mean error from IV 3rd derivative, useful for other measurements
 double gTempcorr_IV = 0.0369;        // Hamamatsu spec temperature correction: 34 mV / Kelvin. From our fits, maybe more like 36.5 mV/K or so
 
 // Plot limit controls
@@ -85,10 +93,19 @@ void makeOperatingVoltageScan();
 // Surface Imperfections
 void makeSurfaceImperfectionCorrelation();
 
+// Additional direct comparisons
+void makeIndexOverlay(std::vector<int>& trays_to_overlay);
+
 //========================================================================== Macro Main
 
 // Main macro method: generate SiPM data
 void systematic_analysis_summary() {
+  
+#ifndef readbothmodes
+  std::cout << "\033[31mError\033[39m :: SiPM data reader is currently defined to include only robot data." << std::endl;
+  std::cout << "Change flags and run again." << std::endl;
+  return;
+#endif
   
   // *-- Analysis setup
   
@@ -103,11 +120,47 @@ void systematic_analysis_summary() {
   gCanvas_solo = new TCanvas();
   gCanvas_surfacecorr = new TCanvas();
   
-  // *-- Analysis tasks: Reproducibility
+#ifdef repsyst_robot
+  // *-- Analysis tasks: Reproducibility (Robot)
   
   // Read IV and SPS data for reproducibility tests
-  reader->SetSubDirectory("repsyst");
-  reader->ReadFile("../data/syst_traylist_repsyst.txt");
+  reader->SetSubDirectory("repsyst_robot"); // Full repeated cassette measurement dataset
+  reader->ReadFile("../data/syst_traylist_repsyst_robot.txt");
+  reader->ReadDataIV();
+  reader->ReadDataSPS();
+  reader->ReadData3Der();
+  
+  // Run for both temperature correction states
+  for (int i_tempcorr = 0; i_tempcorr < 2; ++i_tempcorr) {
+    // Initialize padded canvas
+    gCanvas_cassetteplot = new TCanvas();
+    gCanvas_cassetteplot->SetCanvasSize(1500,830);
+    cassette_pad = buildPad("cassette_pad", 0, 0, 1, 0.75/0.83);
+    cassette_pad->cd();
+    cassette_pads = divideFlush(gPad, 8, 4, 0.025, 0.005, 0.05, 0.01);
+    
+    global_flag_run_at_25_celcius = i_tempcorr;
+    
+    // Initialize global hists
+    initializeGlobalReproducabilityHists();
+    
+    // Make plots from reproducibility tests
+    makeReproducabilityHist("250821-1302");
+    makeReproducabilityHist("250911-1506");
+    
+    // Make composite plots with data from all repeated tests
+    drawGlobalReproducabilityHists();
+    
+    cassette_pads.clear();
+  }
+  return;
+#else
+  // *-- Analysis tasks: Reproducibility (Cassette)
+  
+  // Read IV and SPS data for reproducibility tests
+  reader->SetSubDirectory("cassetterep"); // Full repeated cassette measurement dataset
+//  reader->SetSubDirectory("repsyst"); // Old file with just a few repeated measurements
+  reader->ReadFile("../data/syst_traylist_cassetterep.txt");
   reader->ReadDataIV();
   reader->ReadDataSPS();
   
@@ -126,14 +179,39 @@ void systematic_analysis_summary() {
     initializeGlobalReproducabilityHists();
     
     // Make plots from reproducibility tests
+    makeReproducabilityHist("250717-1301");
+    makeReproducabilityHist("250717-1302");
+    makeReproducabilityHist("250717-1303");
+    makeReproducabilityHist("250717-1304");
+    makeReproducabilityHist("250717-1305");
+    makeReproducabilityHist("250821-1301");
     makeReproducabilityHist("250821-1302");
     makeReproducabilityHist("250821-1303");
+    makeReproducabilityHist("250821-1304");
+    makeReproducabilityHist("250821-1305");
+    makeReproducabilityHist("250911-0801");
+    makeReproducabilityHist("250911-0802");
+    makeReproducabilityHist("250911-1506");
+    makeReproducabilityHist("250911-1606");
+    makeReproducabilityHist("250911-1607");
+    makeReproducabilityHist("251016-0901");
+    makeReproducabilityHist("251016-1206");
+    makeReproducabilityHist("251016-1207");
+    makeReproducabilityHist("251016-1806");
+    makeReproducabilityHist("251113-1201");
+    makeReproducabilityHist("251113-1202");
+    makeReproducabilityHist("251113-1906");
+    makeReproducabilityHist("251113-2101");
+    makeReproducabilityHist("251211-1101");
+    makeReproducabilityHist("251211-1511");
+    makeReproducabilityHist("251211-1512");
     
     // Make composite plots with data from all repeated tests
     drawGlobalReproducabilityHists();
     
     cassette_pads.clear();
   }
+#endif
   
   
   // *-- Analysis tasks: Operating Voltage
@@ -171,6 +249,7 @@ void systematic_analysis_summary() {
   // (to search for a potential temperature gradient in the test box)
   makeTemperatureGradientHist();
   
+  
   // *-- Analysis tasks: Surface Imperfection study
   // Do SiPMs with obstructed surfaces behave more poorly?
   global_flag_run_at_25_celcius = true;
@@ -198,6 +277,26 @@ void systematic_analysis_summary() {
   // TODO Make it so that comments to pass in an empty file string to the reader
   // Currently hobbles over the finish line but needs some cleaning...
   
+  
+  
+  // *-- Analysis tasks: temperature gradient over measurement time in robot dark box
+  // Does the deviation tend to increase over time? What happens when we change the
+  // position of the cooling fan inside the dark box?
+  std::cout << "\033[37mRunning temp gradient comparison\033[39m" << std::endl;
+  global_flag_run_at_25_celcius = true;
+  reader->SetFlatTrayString(); // return to requiring "-results" for normal data
+  reader->SetSubDirectory("tempcheck");
+  reader->ReadFile("../data/syst_traylist_tempcheck.txt"); // read in only real test results
+  reader->ReadDataIV();
+  reader->ReadDataSPS();
+  
+  std::vector<int> trays_to_overlay;
+  trays_to_overlay.push_back(1);
+  trays_to_overlay.push_back(0);
+  trays_to_overlay.push_back(2);
+  trays_to_overlay.push_back(3);
+  makeIndexOverlay(trays_to_overlay);
+  
 }// End of systematic_analysis_summary::main
 
 //========================================================================== Reproducibility tests
@@ -208,8 +307,8 @@ void systematic_analysis_summary() {
 // These keep track of residuals and reproducibility test stdev
 // throughout all trays and available data when running makeReproducabilityHist()
 void initializeGlobalReproducabilityHists() {
-  char testtype[2][5] = {"IV","SPS"};
-  for (int i_test = 0; i_test < 2; ++i_test) {
+  char testtype[3][5] = {"IV","SPS","3Der"};
+  for (int i_test = 0; i_test < 3; ++i_test) {
     gHist_rep_residual[i_test] = new TH1D(Form("hist_rep_residual_%s",testtype[i_test]),
                                           ";Reproducability Residual V_{br} - V_{br}^{Rep. Avg.} [mV];Count of SiPM Tests",
                                           nbins_residualhist, volthist_range[0]*1000,volthist_range[1]*1000);
@@ -247,6 +346,7 @@ void drawGlobalReproducabilityHists(std::string modifier) {
   gHist_rep_residual[0]->GetXaxis()->SetTitleOffset(1.1);
   gHist_rep_residual[0]->Draw("hist");
   gHist_rep_residual[1]->Draw("hist same");
+  gHist_rep_residual[2]->Draw("hist same");
   
   // Label the plot with some descriptive text
   TLatex* top_tex[6];
@@ -255,13 +355,14 @@ void drawGlobalReproducabilityHists(std::string modifier) {
   top_tex[2] = drawText(Form("Hamamatsu #bf{%s}", Hamamatsu_SiPM_Code),               1.-gPad->GetRightMargin(), 0.95, true, kBlack, 0.045);
   top_tex[3] = drawText(Form("%s", string_tempcorr[global_flag_run_at_25_celcius]),   1.-gPad->GetRightMargin(), 0.91, true, kBlack, 0.035);
   top_tex[4] = drawText(Form("%i total SiPMs",ntotal_sipms),                          0.9, 0.83, true, kBlack, 0.035);
-  top_tex[5] = drawText(Form("Each tested %i times",tests_per_sipm),                  0.9, 0.78, true, kBlack, 0.035);
+  top_tex[5] = drawText(Form("Each tested %i-5 times",tests_per_sipm),                  0.9, 0.78, true, kBlack, 0.035);
   
   // Legend to label which hists are IV/SPS
   TLegend* vbd_legend = new TLegend(0.14, 0.6, 0.4, 0.85);
   vbd_legend->SetLineWidth(0);
-  vbd_legend->AddEntry(gHist_rep_residual[0], "V_{bd} from IV curve", "f");
-  vbd_legend->AddEntry(gHist_rep_residual[1], "V_{bd} from SPS", "f");
+  vbd_legend->AddEntry(gHist_rep_residual[0], Form("V_{bd} from IV curve (#sigma = %.4f)",gHist_rep_residual[0]->GetStdDev()), "f");
+  vbd_legend->AddEntry(gHist_rep_residual[1], Form("V_{bd} from SPS (#sigma = %.4f)",gHist_rep_residual[1]->GetStdDev()), "f");
+  vbd_legend->AddEntry(gHist_rep_residual[2], Form("V_{bd} from 3Der. (#sigma = %.4f)",gHist_rep_residual[2]->GetStdDev()), "f");
   vbd_legend->Draw();
   
   // Save residual curve
@@ -276,12 +377,14 @@ void drawGlobalReproducabilityHists(std::string modifier) {
 //  gHist_rep_stdev[0]->GetYaxis()->SetRangeUser(0, max_stdev_plotrange);
   gHist_rep_stdev[0]->Draw("hist");
   gHist_rep_stdev[1]->Draw("hist same");
+  gHist_rep_stdev[2]->Draw("hist same");
   
   // Redraw the descriptive text
   for (int iTex = 0; iTex < 6; ++iTex) top_tex[iTex]->Draw();
   
   // Add lines to mark the average error
   gRepError_IV[global_flag_run_at_25_celcius] /= static_cast<double>(ntotal_sipms);
+  gRepError_SPS[global_flag_run_at_25_celcius] /= static_cast<double>(ntotal_sipms);
   gRepError_SPS[global_flag_run_at_25_celcius] /= static_cast<double>(ntotal_sipms);
   std::cout << "SPS error = " << gRepError_SPS[global_flag_run_at_25_celcius] << std::endl;
   
@@ -301,20 +404,42 @@ void drawGlobalReproducabilityHists(std::string modifier) {
                         1000*gRepError_SPS[global_flag_run_at_25_celcius],
                         gHist_rep_stdev[1]->GetBinContent(gHist_rep_stdev[1]->FindBin(1000*gRepError_SPS[global_flag_run_at_25_celcius])));
   
+  TLine* avgerr_line_3der = new TLine();
+  avgerr_line_3der->SetLineStyle(7);
+  avgerr_line_3der->SetLineWidth(2);
+  avgerr_line_3der->SetLineColor(plot_colors_alt[2]);
+  avgerr_line_3der->DrawLine(1000*gRepError_3der[global_flag_run_at_25_celcius], 0,
+                             1000*gRepError_3der[global_flag_run_at_25_celcius],
+                             gHist_rep_stdev[2]->GetBinContent(gHist_rep_stdev[2]->FindBin(1000*gRepError_3der[global_flag_run_at_25_celcius])));
+  
   // Draw legend + average line
   vbd_legend = new TLegend(0.58, 0.39, 0.9, 0.73);
   vbd_legend->SetLineWidth(0);
   vbd_legend->AddEntry(gHist_rep_residual[0], "V_{bd} from IV curve", "f");
   vbd_legend->AddEntry(gHist_rep_residual[1], "V_{bd} from SPS", "f");
+  vbd_legend->AddEntry(gHist_rep_residual[2], "V_{bd} from 3Der.", "f");
   vbd_legend->AddEntry(avgerr_line_IV, Form("Average #sigma_{Vbd}^{IV} (#color[2]{%.3f} mV)",
                                             1000*gRepError_IV[global_flag_run_at_25_celcius]), "l");
   vbd_legend->AddEntry(avgerr_line_SPS, Form("Average #sigma_{Vbd}^{SPS} (#color[2]{%.3f} mV)",
+                                             1000*gRepError_SPS[global_flag_run_at_25_celcius]), "l");
+  vbd_legend->AddEntry(avgerr_line_3der, Form("Average #sigma_{Vbd}^{SPS} (#color[2]{%.3f} mV)",
                                              1000*gRepError_SPS[global_flag_run_at_25_celcius]), "l");
   vbd_legend->Draw();
   
   gCanvas_solo->SaveAs(Form("../plots/systematic_plots/reproducibility%s/%s_reproducibility_stdev.pdf",
                        string_tempcorr_short[global_flag_run_at_25_celcius],
                             modifier.c_str()));
+  
+  // Report on statistical moments
+  std::cout << "Moments for IV :: {" << gHist_rep_residual[0]->GetMean() << ", "
+                                     << gHist_rep_residual[0]->GetStdDev() << ", "
+                                     << gHist_rep_residual[0]->GetSkewness() << "}." << std::endl;
+  std::cout << "Moments for SPS :: {" << gHist_rep_residual[1]->GetMean() << ", "
+                                      << gHist_rep_residual[1]->GetStdDev() << ", "
+                                      << gHist_rep_residual[1]->GetSkewness() << "}." << std::endl;
+  std::cout << "Moments for 3Der :: {" << gHist_rep_residual[2]->GetMean() << ", "
+                                       << gHist_rep_residual[2]->GetStdDev() << ", "
+                                       << gHist_rep_residual[2]->GetSkewness() << "}." << std::endl;
   
   // Clean hists for another run
   delete gHist_rep_residual[0];
@@ -382,6 +507,22 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
     ++count_index;
   }
   
+  // Check for available 3rd derivative data
+//  std::cout << "Checking tray " << t_blu << base_tray_id << t_def << " for 3rd der data...";
+//  char dir_3der[150];
+//  snprintf(dir_3der, 150, "../data/repsyst_robot/%s-robot-results/3rdder_%s_robot_tcorr.txt",base_tray_id,base_tray_id);
+//  struct stat check_dir;
+//  bool has_3der_data = false;
+//  if (stat(dir_3der, &check_dir) == 0) {
+//    has_3der_data = true;
+//    std::cout << "Found!" << std::endl;
+//  } else
+//    std::cout << "Not found, skipping..." << std::endl;
+//  
+//  // If the third derivative data exists, read it
+//  double data_3der[460]
+  
+  
   if (tray_indices.size() < 2) {
     std::cout << "No further tests found for this tray, results will not be statistically meaningful. Terminating..." << std::endl;
     return;
@@ -413,6 +554,7 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
       // find the average for these repeated measurements
       double avg_this_sipm_IV = 0;
       double avg_this_sipm_SPS = 0;
+      double avg_this_sipm_3der = 0;
       
       for (int i = 0; i < tray_indices.size(); ++i) {
         if (tray_indices[i] == -1) continue; // flag for bad tray, in case I need it later
@@ -421,10 +563,11 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
         if (gReader->GetVbdTestIndexIV(tray_indices[i], r, s, global_flag_run_at_25_celcius) == -999) {
           has_failed_measurements_IV[s/4][s%4] = true;
           std::pair<int,int> index = gReader->GetTrayIndexFromTestIndex(r, s);
-          std::cout << t_red << "Bad IV measurement" << t_def << " in tray index " << tray_indices[i] << ", with SiPM (";
-          std::cout << index.first << ',' << index.second << ")." << std::endl;
+//          std::cout << t_red << "Bad IV measurement" << t_def << " in tray index " << tray_indices[i] << ", with SiPM (";
+//          std::cout << index.first << ',' << index.second << ")." << std::endl;
           continue;
         }avg_this_sipm_IV += gReader->GetVbdTestIndexIV(tray_indices[i], r, s, global_flag_run_at_25_celcius);
+        
         
         if (reproducibility_skip_SPS) goto nextloop;
         
@@ -432,10 +575,21 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
         if (gReader->GetVbdTestIndexSPS(tray_indices[i], r, s, global_flag_run_at_25_celcius) == -999) {
           has_failed_measurements_SPS[s/4][s%4] = true;
           std::pair<int,int> index = gReader->GetTrayIndexFromTestIndex(r, s);
-          std::cout << t_red << "Bad SPS measurement" << t_def << " in tray " << gReader->GetTrayStrings()->at(tray_indices[i]);
-          std::cout << ", with SiPM (" << index.first << ',' << index.second << ")." << std::endl;
+//          std::cout << t_red << "Bad SPS measurement" << t_def << " in tray " << gReader->GetTrayStrings()->at(tray_indices[i]);
+//          std::cout << ", with SiPM (" << index.first << ',' << index.second << ")." << std::endl;
           continue;
         }avg_this_sipm_SPS += gReader->GetVbdTestIndexSPS(tray_indices[i], r, s, global_flag_run_at_25_celcius);
+        
+        if (reproducibility_skip_3der) goto nextloop;
+        
+        // Check for failed measurements and tally for later (3Der)
+        if (gReader->GetVbdTestIndex3Der(tray_indices[i], r, s) == -999) {
+          has_failed_measurements_IV[s/4][s%4] = true; // keep IV for convenience, I don't know why I made two arrays...
+          std::pair<int,int> index = gReader->GetTrayIndexFromTestIndex(r, s);
+//          std::cout << t_red << "Bad 3Der measurement" << t_def << " in tray index " << tray_indices[i] << ", with SiPM (";
+//          std::cout << index.first << ',' << index.second << ")." << std::endl;
+          continue;
+        }avg_this_sipm_3der += gReader->GetVbdTestIndex3Der(tray_indices[i], r, s);
         
       nextloop:
         // Tally total good SiPM tests
@@ -443,6 +597,7 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
       }// End of tray loop
       avg_this_sipm_IV /= total_trays;
       avg_this_sipm_SPS /= total_trays;
+      avg_this_sipm_3der /= total_trays;
       ylim = total_trays + 1.5;
       // IV histogram
       repetition_hists_IV[s/4][s%4] = new TH1D(Form("hist_IV_Vbr_set%i_(%i,%i)",r,(r*32 + s)/23,(r*32 + s)%23),
@@ -483,7 +638,7 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
       }
       
       // Fill the global histograms with residual/stdev data
-      double stdev[2] = {0,0};
+      double stdev[3] = {0};
       // only use SiPMs with all ok measurements for consistency
       if (!has_failed_measurements_IV[s/4][s%4] &&
           (!reproducibility_skip_SPS && !has_failed_measurements_SPS[s/4][s%4])) {
@@ -499,26 +654,35 @@ void makeReproducabilityHist(std::string base_tray_id, bool drawplot) {
           double dev_this_meas_SPS = gReader->GetVbdTestIndexSPS(tray_indices[i], r, s, global_flag_run_at_25_celcius) - avg_this_sipm_SPS;
           gHist_rep_residual[1]->Fill(dev_this_meas_SPS*1000);
           stdev[1] += dev_this_meas_SPS*dev_this_meas_SPS;
+          
+          // Add option to skip 3der if only IV,SPS data is of interest
+          if (reproducibility_skip_3der) continue;
+          double dev_this_meas_3der = gReader->GetVbdTestIndex3Der(tray_indices[i], r, s) - avg_this_sipm_3der;
+          gHist_rep_residual[2]->Fill(dev_this_meas_3der*1000);
+          stdev[2] += dev_this_meas_3der*dev_this_meas_3der;
         }// End of Histogram fill
         
         // Fill global stdev histogram
         gHist_rep_stdev[0]->Fill(std::sqrt(stdev[0])*1000); // IV
         if (!reproducibility_skip_SPS)
           gHist_rep_stdev[1]->Fill(std::sqrt(stdev[1])*1000); // SPS
-//        std::cout << "SPS error in cassette index " << s << " after computing : " << std::sqrt(stdev[1])*1000 << " mV" << std::endl;
+        if (!reproducibility_skip_3der)
+          gHist_rep_stdev[2]->Fill(std::sqrt(stdev[2])*1000); // SPS
         
         // Add stdev to error counter--for taking average later
         gRepError_IV[global_flag_run_at_25_celcius] += std::sqrt(stdev[0]); // IV
         if (!reproducibility_skip_SPS)
           gRepError_SPS[global_flag_run_at_25_celcius] += std::sqrt(stdev[1]); // SPS
+        if (!reproducibility_skip_3der)
+          gRepError_3der[global_flag_run_at_25_celcius] += std::sqrt(stdev[2]); // SPS
         
-        // Fitting to gaussian with LogLikelihood (best for low count hists)
         
-        // TODO
+        // Fill histogram with 3rd derivative data, if available
+        
+        
+        
       }// End of check for good SiPM tests
     }// End of cassette loop
-    
-    
     
     // Only draw plots if desired
     if (drawplot) {
@@ -2400,3 +2564,335 @@ void makeSurfaceImperfectionCorrelation() {
   
 }// End of systematic_analysis_summary::makeSurfaceImperfectionCorrelation
 
+
+//#define usediff
+
+
+// Construct a scatter plot of V_peak and V_bd vs SiPM index for each SiPM tray
+// This enables one to clearly see systematic trends/compare outliers over testing time
+//
+// Multiple trays are overlaid to compare
+void makeIndexOverlay(std::vector<int>& trays_to_overlay) {
+  
+  // Set up canvas
+  gCanvas_solo->Clear();
+  gCanvas_solo->SetCanvasSize(1500, 900);
+  gCanvas_solo->cd();
+  gPad->SetTicks(1,1);
+  gPad->SetRightMargin(0.02);
+  gPad->SetLeftMargin(0.06);
+  gPad->SetTopMargin(0.11);
+  
+  TPad* pads[3];
+  pads[0] = buildPad("pad1", 0, 0.50, 1, 1.00, 0.06, 0.02, 0.01, 0.13);
+  pads[1] = buildPad("pad2", 0, 0.30, 1, 0.50, 0.06, 0.02, 0.01, 0.01);
+  pads[2] = buildPad("pad3", 0, 0.00, 1, 0.30, 0.06, 0.02, 0.18, 0.01);
+  
+  const int ntotal_trays = trays_to_overlay.size();
+  TH1F* hist_indexed_Vpeak[ntotal_trays];
+  TH1F* hist_indexed_Vbreakdown[ntotal_trays];
+  TH1F* ratio_indexed_Vpeak[ntotal_trays - 1];
+  TH1F* ratio_indexed_Vbreakdown[ntotal_trays - 1];
+  
+//  Int_t plot_colors[ntotal_trays];
+  
+  
+  TLegend* vbd_legend;
+  float leg_extra_space = 0;
+  
+  // Iterate over all available data
+  for (int i_overlay = 0; i_overlay < trays_to_overlay.size(); ++i_overlay) {
+    int i_tray = trays_to_overlay[i_overlay];
+    if (i_tray >= gReader->GetTrayStrings()->size() || i_tray >= gReader->GetTrayStrings()->size()) continue;
+    
+    int IV_size = gReader->GetIV()->at(i_tray)->IV_Vpeak->size();
+    int SPS_size = gReader->GetSPS()->at(i_tray)->SPS_Vbd->size();
+    if (IV_size != SPS_size) {
+      std::cout << "Warning in <systematic_analysis_summary::makeIndexOverlay>: SPS and IV arrays for tray ";
+      std::cout << gReader->GetTrayStrings()->at(i_tray) << " are of unequal size!" << std::endl;
+      std::cout << "All data will be plotted and indices will be assumed regularly correlated, take caution that this is handled correctly." << std::endl;
+    }
+    
+    // Make histograms
+    hist_indexed_Vpeak[i_overlay] = new TH1F(Form("hist_indexed_Vpeak_%s",gReader->GetTrayStrings()->at(i_tray).c_str()),
+                                             ";SiPM index;V_{br} [V]",
+                                             IV_size, 0, IV_size);
+    hist_indexed_Vbreakdown[i_overlay] = new TH1F(Form("hist_indexed_Vbreakdown_%s",gReader->GetTrayStrings()->at(i_tray).c_str()),
+                                                  ";SiPM index;V_{br} [V]",
+                                                  SPS_size, 0, SPS_size);
+    
+    if (i_overlay != 0) {
+      ratio_indexed_Vpeak[i_overlay - 1] = new TH1F(Form("ratio_indexed_Vpeak_%s",gReader->GetTrayStrings()->at(i_tray).c_str()),
+                                                    ";SiPM index;Ratio (IV)",
+                                                    460, 0, 460);
+      ratio_indexed_Vbreakdown[i_overlay - 1] = new TH1F(Form("ratio_indexed_Vbreakdown_%s",gReader->GetTrayStrings()->at(i_tray).c_str()),
+                                                         ";SiPM index;Ratio (SPS)",
+                                                         460, 0, 460);
+    }
+#ifdef usediff
+    // Append all data
+    if (global_flag_run_at_25_celcius) {
+      for (int i_IV = 1; i_IV <= IV_size; ++i_IV) {
+        hist_indexed_Vpeak[i_overlay]->SetBinContent(i_IV, gReader->GetIV()->at(i_tray)->IV_Vpeak_25C->at(i_IV - 1) -
+                                                     gReader->GetIV()->at(0)->IV_Vpeak_25C->at(i_IV - 1));
+      }
+      for (int i_SPS = 1; i_SPS <= SPS_size; ++i_SPS) {
+        hist_indexed_Vbreakdown[i_overlay]->SetBinContent(i_SPS, gReader->GetSPS()->at(i_tray)->SPS_Vbd_25C->at(i_SPS - 1) -
+                                                          gReader->GetSPS()->at(0)->SPS_Vbd_25C->at(i_SPS - 1));
+      }
+    } else {
+      for (int i_IV = 1; i_IV <= IV_size; ++i_IV) {
+        hist_indexed_Vpeak[i_overlay]->SetBinContent(i_IV, gReader->GetIV()->at(i_tray)->IV_Vpeak->at(i_IV - 1) -
+                                                     gReader->GetIV()->at(0)->IV_Vpeak->at(i_IV - 1));
+      }
+      for (int i_SPS = 1; i_SPS <= SPS_size; ++i_SPS) {
+        hist_indexed_Vbreakdown[i_overlay]->SetBinContent(i_SPS, gReader->GetSPS()->at(i_tray)->SPS_Vbd->at(i_SPS - 1) -
+                                                          gReader->GetSPS()->at(0)->SPS_Vbd->at(i_SPS - 1));
+      }
+    }
+#else
+    // Append all data
+    if (global_flag_run_at_25_celcius) {
+      for (int i_IV = 1; i_IV <= IV_size; ++i_IV) {
+        hist_indexed_Vpeak[i_overlay]->SetBinContent(i_IV, gReader->GetIV()->at(i_tray)->IV_Vpeak_25C->at(i_IV - 1));
+      }
+      for (int i_SPS = 1; i_SPS <= SPS_size; ++i_SPS) {
+        hist_indexed_Vbreakdown[i_overlay]->SetBinContent(i_SPS, gReader->GetSPS()->at(i_tray)->SPS_Vbd_25C->at(i_SPS - 1));
+      }
+    } else {
+      for (int i_IV = 1; i_IV <= IV_size; ++i_IV) {
+        hist_indexed_Vpeak[i_overlay]->SetBinContent(i_IV, gReader->GetIV()->at(i_tray)->IV_Vpeak->at(i_IV - 1));
+      }
+      for (int i_SPS = 1; i_SPS <= SPS_size; ++i_SPS) {
+        hist_indexed_Vbreakdown[i_overlay]->SetBinContent(i_SPS, gReader->GetSPS()->at(i_tray)->SPS_Vbd->at(i_SPS - 1));
+      }
+    }
+#endif
+    
+    
+    // Build ratio plots
+    if (i_overlay != 0) for (int i_SiPM = 0; i_SiPM < 460; ++i_SiPM) {
+      if (hist_indexed_Vpeak[0]->GetBinContent(i_SiPM) > 0 &&
+          hist_indexed_Vpeak[i_overlay]->GetBinContent(i_SiPM) > 0) {
+        ratio_indexed_Vpeak[i_overlay - 1]->SetBinContent(i_SiPM, (hist_indexed_Vpeak[i_overlay]->GetBinContent(i_SiPM) /
+                                                                   hist_indexed_Vpeak[0]->GetBinContent(i_SiPM) ) );
+      } if (hist_indexed_Vbreakdown[0]->GetBinContent(i_SiPM) > 0 && 
+            hist_indexed_Vbreakdown[i_overlay]->GetBinContent(i_SiPM) > 0) {
+        ratio_indexed_Vbreakdown[i_overlay - 1]->SetBinContent(i_SiPM, (hist_indexed_Vbreakdown[i_overlay]->GetBinContent(i_SiPM) /
+                                                                        hist_indexed_Vbreakdown[0]->GetBinContent(i_SiPM) ) );
+      }
+    }// End of ratio construction
+    
+    
+    // Plot settings for first tray
+    if (i_overlay == 0) {
+      // Gather average V_bd for the tray
+      double avg_voltages[2];
+      if (flag_use_all_trays_for_averages) {
+        avg_voltages[0] = getAvgVpeakAllTrays(global_flag_run_at_25_celcius); //IV
+        avg_voltages[1] = getAvgVbreakdownAllTrays(global_flag_run_at_25_celcius); //SPS
+      } else {
+        avg_voltages[0] = getAvgVpeak(i_tray, global_flag_run_at_25_celcius); //IV
+        avg_voltages[1] = getAvgVbreakdown(i_tray, global_flag_run_at_25_celcius); //SPS
+      }
+      
+#ifdef usediff
+      // Set plot range--dynamically based on the results of the testing
+      double aspect_separation = (avg_voltages[0] - avg_voltages[1])/0.55;
+      double voltplot_limits[2] = {
+        -0.03,
+        0.10
+      };
+#else
+      // Set plot range--dynamically based on the results of the testing
+      double aspect_separation = (avg_voltages[0] - avg_voltages[1])/0.55;
+      double voltplot_limits[2] = {
+        avg_voltages[1] - 0.2 *aspect_separation,
+        avg_voltages[0] + 0.25*aspect_separation
+      };
+      //Debug
+      //    std::cout << "Average Vbr :: IV = " << avg_voltages[0] << ", SPS = " << avg_voltages[1] << "]." << std::endl;
+      //    std::cout << "Voltplot limits :: [" << voltplot_limits[0] << ',' << voltplot_limits[1] << "]." << std::endl;
+      
+      if (voltplot_limits[1] - voltplot_limits[0] < 0.25) {
+        voltplot_limits[0] = voltplot_limits_static[0];
+        voltplot_limits[1] = voltplot_limits_static[1];
+      }
+#endif
+      
+      
+      // *-- plot histograms to represent the indexed SiPM test results
+      
+      // Set up the canvas/draw established hists
+      pads[0]->cd();
+      gPad->SetTicks(1,1);
+      hist_indexed_Vpeak[i_overlay]->GetYaxis()->SetRangeUser(voltplot_limits[0], voltplot_limits[1]); // This line to comment out when swapping to temperature
+      hist_indexed_Vpeak[i_overlay]->GetYaxis()->SetTitleOffset(0.85);
+      hist_indexed_Vpeak[i_overlay]->SetMarkerColor(plot_colors[0]);
+      hist_indexed_Vpeak[i_overlay]->SetMarkerStyle(20);
+      hist_indexed_Vpeak[i_overlay]->Draw("hist p");
+      
+      hist_indexed_Vbreakdown[i_overlay]->SetMarkerColor(plot_colors[1]);
+      hist_indexed_Vbreakdown[i_overlay]->SetMarkerStyle(21);
+      
+      // Draw reference averaged +/- 50 MV lines
+      TLine* avg_line = new TLine();
+      
+      // Average line: V_peak (IV)
+      avg_line->SetLineColor(kBlack);
+      avg_line->DrawLine(0, avg_voltages[0], IV_size, avg_voltages[0]);
+      avg_line->SetLineColor(kGray+2);
+      avg_line->SetLineStyle(7);
+      avg_line->DrawLine(0, avg_voltages[0]+0.05, IV_size, avg_voltages[0]+0.05);
+      avg_line->DrawLine(0, avg_voltages[0]-0.05, IV_size, avg_voltages[0]-0.05);
+      
+      // Average line: V_breakdown (SPS)
+      avg_line->SetLineStyle(1);
+      avg_line->SetLineColor(kBlack);
+      avg_line->DrawLine(0, avg_voltages[1], IV_size, avg_voltages[1]);
+      avg_line->SetLineColor(kGray+2);
+      avg_line->SetLineStyle(7);
+      avg_line->DrawLine(0, avg_voltages[1]+0.05, IV_size, avg_voltages[1]+0.05);
+      avg_line->DrawLine(0, avg_voltages[1]-0.05, IV_size, avg_voltages[1]-0.05);
+      
+//      // Cassette test lines
+//      if (gReader->GetTrayModes()->at(i_tray) == 0) {
+//        TLine* cassette_line = new TLine();
+//        cassette_line->SetLineColor(kGray+1);
+//        cassette_line->SetLineStyle(6);
+//        for (int i = 1; i <= 14; ++i) cassette_line->DrawLine(32*i, voltplot_limits[0], 32*i, voltplot_limits[1]);
+//      }
+      
+      // assure points sit on top of lines
+      hist_indexed_Vpeak[i_overlay]->Draw("hist p same");
+      hist_indexed_Vbreakdown[i_overlay]->Draw("hist p same");
+      
+      // Legend for labeling the two V_breakdown measurement types
+      if (global_flag_run_at_25_celcius) leg_extra_space = 0.04;
+      vbd_legend = new TLegend(0.635, 0.30 + leg_extra_space, 0.90, 0.51 + leg_extra_space);
+      vbd_legend->SetLineWidth(0);
+      vbd_legend->AddEntry(hist_indexed_Vpeak[i_overlay], 
+                           Form("%s IV",gReader->GetTrayStrings()->at(i_tray).c_str()), "p");
+      vbd_legend->AddEntry(hist_indexed_Vbreakdown[i_overlay], 
+                           Form("%s PS",gReader->GetTrayStrings()->at(i_tray).c_str()), "p");
+    } else {
+      // append additional plots
+      hist_indexed_Vpeak[i_overlay]->SetMarkerColor(kBlue + 1 + i_overlay);
+      hist_indexed_Vpeak[i_overlay]->SetMarkerStyle(35 + i_overlay);
+      hist_indexed_Vpeak[i_overlay]->Draw("hist p same");
+      vbd_legend->AddEntry(hist_indexed_Vpeak[i_overlay],
+                           Form("%s IV",gReader->GetTrayStrings()->at(i_tray).c_str()), "p");
+      
+      hist_indexed_Vbreakdown[i_overlay]->SetMarkerColor(kRed + 1 + i_overlay);
+      hist_indexed_Vbreakdown[i_overlay]->SetMarkerStyle(42 + i_overlay);
+      hist_indexed_Vbreakdown[i_overlay]->Draw("hist p same");
+      
+      vbd_legend->AddEntry(hist_indexed_Vbreakdown[i_overlay], 
+                           Form("%s PS",gReader->GetTrayStrings()->at(i_tray).c_str()), "p");
+      
+      // Style for ratio plots
+      ratio_indexed_Vpeak[i_overlay - 1]->SetMarkerColor(kBlue + 1 + i_overlay);
+      ratio_indexed_Vpeak[i_overlay - 1]->SetMarkerStyle(35 + i_overlay);
+      
+      ratio_indexed_Vbreakdown[i_overlay - 1]->SetMarkerColor(kRed + 1 + i_overlay);
+      ratio_indexed_Vbreakdown[i_overlay - 1]->SetMarkerStyle(42 + i_overlay);
+    }// End of plotting
+  }// End of tray loop
+  
+  
+  
+  
+  // Legend for the lines marking tray average, test sets
+  
+  if (gReader->GetTrayModes()->at(trays_to_overlay[0]) == 0) {
+    TLegend* line_legend = new TLegend(0.15, 0.315 + leg_extra_space, 0.45, 0.45 + leg_extra_space);
+    line_legend->SetLineWidth(0);
+    
+    TLine* avg_line = new TLine();
+    TLine* avg_line_band = new TLine();
+    avg_line->SetLineColor(kGray+2);
+    avg_line->SetLineStyle(7);
+    TLine* cassette_line = new TLine();
+    cassette_line->SetLineColor(kGray+1);
+    cassette_line->SetLineStyle(6);
+    
+    
+    if (flag_use_all_trays_for_averages) line_legend->AddEntry(avg_line, "Average over all trays", "l");
+    else                                 line_legend->AddEntry(avg_line, "Average over tray", "l");
+    line_legend->AddEntry(avg_line_band, "Average #pm 50mV", "l");
+//    line_legend->AddEntry(cassette_line, "Test Runs (32 SiPM per test)", "l");
+    line_legend->Draw();
+  }
+  
+  // draw main legend
+  vbd_legend->Draw();
+  
+  // Draw some text giving info on the setup
+  drawText("#bf{Debrecen} SiPM Test Setup @ #bf{Yale}", 0.06, 0.91, false, kBlack, 0.045);
+  drawText("#bf{ePIC} Test Stand", 0.06, 0.955, false, kBlack, 0.045);
+  drawText(Form("Hamamatsu #bf{%s}", Hamamatsu_SiPM_Code), 0.98, 0.95, true, kBlack, 0.05);
+  drawText(Form("%s", string_tempcorr[global_flag_run_at_25_celcius]), 0.98, 0.905, true, kBlack, 0.04);
+  
+  
+  for (int i_overlay = 0; i_overlay < trays_to_overlay.size(); ++i_overlay) {
+    int i_tray = trays_to_overlay[i_overlay];
+    if (i_tray >= gReader->GetTrayStrings()->size() || i_tray >= gReader->GetTrayStrings()->size()) continue;
+    
+    std::cout << "Average V_bd IV (25C) for tray " << gReader->GetTrayStrings()->at(i_tray) << " \t:: " << getAvgVpeak(i_tray, true);
+    std::cout << " (" << t_mgn << countOutliersVpeak(i_tray, true) << t_def << " Outliers beyond tray avg +/-" << declare_Vbd_outlier_range << "V)" << std::endl;
+    
+    std::cout << "Average V_bd SPS (25C) for tray " << gReader->GetTrayStrings()->at(i_tray) << " \t:: " << getAvgVbreakdown(i_tray, true);
+    std::cout << " (" << t_mgn << countOutliersVbreakdown(i_tray, true) << t_def << " Outliers beyond tray avg +/-" << declare_Vbd_outlier_range << "V)" << std::endl;
+  }
+  
+  
+  // *------ Ratio :: IV
+  
+  TLine* zeroline = new TLine();
+  zeroline->SetLineColor(kGray+1);
+  
+  pads[1]->cd();
+  gPad->SetTicks(1,1);
+  ratio_indexed_Vpeak[0]->GetXaxis()->SetTickLength(0.085);
+  ratio_indexed_Vpeak[0]->GetYaxis()->SetNdivisions(505);
+  ratio_indexed_Vpeak[0]->GetYaxis()->SetTitleSize(0.11);
+  ratio_indexed_Vpeak[0]->GetYaxis()->SetTitleOffset(0.25);
+  ratio_indexed_Vpeak[0]->GetYaxis()->SetLabelSize(0.09);
+  ratio_indexed_Vpeak[0]->GetYaxis()->SetRangeUser(0.999, 1.001);
+  ratio_indexed_Vpeak[0]->Draw("hist p");
+  zeroline->DrawLine(0, 1, 460, 1);
+  for (int i = 0; i < ntotal_trays - 1; ++i) {
+    ratio_indexed_Vpeak[i]->Draw("hist p same");
+  }
+  
+  // *------ Ratio :: SPS
+  
+  pads[2]->cd();
+  gPad->SetTicks(1,1);
+  ratio_indexed_Vbreakdown[0]->GetXaxis()->SetTickLength(0.05);
+  ratio_indexed_Vbreakdown[0]->GetXaxis()->SetTitleSize(0.065);
+  ratio_indexed_Vbreakdown[0]->GetXaxis()->SetTitleOffset(1.0);
+  ratio_indexed_Vbreakdown[0]->GetXaxis()->SetLabelSize(0.056);
+  ratio_indexed_Vbreakdown[0]->GetYaxis()->SetTitleSize(0.06);
+  ratio_indexed_Vbreakdown[0]->GetYaxis()->SetTitleOffset(0.4);
+  ratio_indexed_Vbreakdown[0]->GetYaxis()->SetLabelSize(0.052);
+  ratio_indexed_Vbreakdown[0]->GetYaxis()->SetNdivisions(505);
+  ratio_indexed_Vbreakdown[0]->GetYaxis()->SetRangeUser(0.998, 1.002);
+  ratio_indexed_Vbreakdown[0]->Draw("hist p");
+  zeroline->DrawLine(0, 1, 460, 1);
+  for (int i = 0; i < ntotal_trays - 1; ++i) {
+    ratio_indexed_Vbreakdown[i]->Draw("hist p same");
+  }
+  
+  
+  //save histograms
+  gCanvas_solo->SaveAs(Form("../plots/systematic_plots/tempcheck%s/%s_robot_indexed_comp%lu_Vbd%s.pdf",
+                            string_tempcorr_short[global_flag_run_at_25_celcius],
+                            gReader->GetTrayStrings()->at(trays_to_overlay[0]).c_str(),
+                            trays_to_overlay.size(),
+                            string_tempcorr_short[global_flag_run_at_25_celcius]));
+  delete pads[0];
+  delete pads[1];
+  delete pads[2];
+  return;
+}// End of sipm_batch_summary_sheet::makeIndexSeries
