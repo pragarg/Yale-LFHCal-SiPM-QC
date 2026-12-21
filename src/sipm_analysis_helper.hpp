@@ -16,6 +16,7 @@
 #ifndef sipm_analysis_helper_h
 #define sipm_analysis_helper_h
 
+
 //========================================================================== Forward declarations
 
 // Small/general utils
@@ -25,7 +26,7 @@ float                         getAvgFromVectorPointer(std::vector<float>* vec);
 
 
 // Small Analysis Subroutines: Counting/Tallying
-int                           countSiPMsAllTrays();
+int                           countSiPMsAllTrays(bool print_SiPMs = false);
 int                           countValidSiPMs(int tray_index);
 int                           countValidSiPMsBatch(std::string batch_label);
 int                           countOutliersVpeak(int tray_index,
@@ -88,15 +89,24 @@ float getAvgFromVectorPointer(std::vector<float>* vec) {
 
 // Count the SiPMs in all available trays
 // Important since the data could vary if some trays are incomplete
-int countSiPMsAllTrays() {
+int countSiPMsAllTrays(bool print_SiPMs) {
   if (!checkReader()) return 0;
   int count_SiPM = 0;
+  int count_trays = 0;
   for (std::vector<IV_data*>::iterator tray_to_analyze = gReader->GetIV()->begin();
        tray_to_analyze != gReader->GetIV()->end(); ++tray_to_analyze) {
+    int valid_this_tray = 0;
     for (std::vector<float>::iterator it = (*tray_to_analyze)->IV_Vpeak->begin();
          it != (*tray_to_analyze)->IV_Vpeak->end(); ++it) {
-      if (*it == -999) continue; // -999: failed measurement or missing SiPM
+      if (*it == -999 || std::isnan(*it)) continue; // -999: failed measurement or missing SiPM
       ++count_SiPM;
+      ++valid_this_tray;
+    }
+    
+    if (print_SiPMs) {
+      std::cout << "Tray #" << gReader->GetTrayStrings()->at(count_trays) << " :: ";
+      std::cout << valid_this_tray << " / 460 SiPMs." << std::endl;
+      ++count_trays;
     }
   }return count_SiPM;
 }// End of sipm_analysis_helper::countSiPMsAllTrays
@@ -134,6 +144,8 @@ int countValidSiPMsBatch(std::string batch_label) {
 }// End of sipm_analysis_helper::countValidSiPMs
 
 
+#define rejectfailures
+
 // Compute the average V_peak (IV curve) for a single tray in gReader
 // The IV data must be set by reading in a file to the SiPMDataReader class.
 //
@@ -145,7 +157,7 @@ int countValidSiPMsBatch(std::string batch_label) {
 // Use input tray index -1 to average ALL available data.
 int countOutliersVpeak(int tray_index, bool flag_run_at_25_celcius, float extra_tolerance) {
   if (tray_index < -1 || tray_index >= gReader->GetIV()->size()) {
-    std::cerr << "Warning in <sipm_analysis_helper::countOutliersVpeak>: Invalid index given. Default input -1 (all data) will be used" << std::endl;
+//    std::cerr << "Warning in <sipm_analysis_helper::countOutliersVpeak>: Invalid index given. Default input -1 (all data) will be used" << std::endl;
     tray_index = -1;
   }
   
@@ -176,12 +188,18 @@ int countOutliersVpeak(int tray_index, bool flag_run_at_25_celcius, float extra_
   if (flag_run_at_25_celcius) {// Extrapolated to 25 degrees Celcius
     for (std::vector<float>::iterator it = tray_to_analyze->IV_Vpeak_25C->begin();
          it != tray_to_analyze->IV_Vpeak_25C->end(); ++it) {
+#ifdef rejectfailures
+      if (*it <= 0) continue;
+#endif
       
       if (std::fabs(*it - V_avg) >= V_outlier) ++count_outliers;
     }// End of loop over 25C-corrected IV data
   } else {// At recoreded temperature
     for (std::vector<float>::iterator it = tray_to_analyze->IV_Vpeak->begin();
          it != tray_to_analyze->IV_Vpeak->end(); ++it) {
+#ifdef rejectfailures
+      if (*it <= 0) continue;
+#endif
       
       if (std::fabs(*it - V_avg) >= V_outlier) ++count_outliers;
     }// End of loop over raw IV data
@@ -231,12 +249,18 @@ int countOutliersVbreakdown(int tray_index, bool flag_run_at_25_celcius, float e
   if (flag_run_at_25_celcius) {// Extrapolated to 25 degrees Celcius
     for (std::vector<float>::iterator it = tray_to_analyze->SPS_Vbd_25C->begin();
          it != tray_to_analyze->SPS_Vbd_25C->end(); ++it) {
+#ifdef rejectfailures
+      if (*it <= 0) continue;
+#endif
       
       if (std::fabs(*it - V_avg) >= V_outlier) ++count_outliers;
     }// End of loop over 25C-corrected SPS data
   } else {// At recoreded temperature
     for (std::vector<float>::iterator it = tray_to_analyze->SPS_Vbd->begin();
          it != tray_to_analyze->SPS_Vbd->end(); ++it) {
+#ifdef rejectfailures
+      if (*it <= 0) continue;
+#endif
       
       if (std::fabs(*it - V_avg) >= V_outlier) ++count_outliers;
     }// End of loop over raw SPS data
